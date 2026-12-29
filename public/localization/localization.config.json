@@ -1,7 +1,7 @@
 {
   "uk": {
     "UIMenu": {
-      "Play": "Грати!!!!222222",
+      "Play": "Грати!",
       "Settings": "Налаштування"
     },
     "General": {
@@ -20,7 +20,7 @@
   },
   "en": {
     "UIMenu": {
-      "Play": "Play222",
+      "Play": "Play",
       "Settings": "Settings"
     },
     "General": {
@@ -35,25 +35,6 @@
     },
     "UIGame": {
       "Distance": "Distance: {0} meters"
-    }
-  },
-  "ja": {
-    "UIMenu": {
-      "Play": "プレイ",
-      "Settings": "設定"
-    },
-    "General": {
-      "Welcome": "ようこそ！"
-    },
-    "Inventory": {
-      "Currency": "クリスタルを{0}個所持"
-    },
-    "Player": {
-      "Info": "名前：{0}、年齢：{1}",
-      "Level": "プレイヤーレベル"
-    },
-    "UIGame": {
-      "Distance": "距離：{0}メートル"
     }
   },
   "ru": {
@@ -73,6 +54,25 @@
     },
     "UIGame": {
       "Distance": "Дистанция: {0} метров"
+    }
+  },
+  "ja": {
+    "UIMenu": {
+      "Play": "プレイ",
+      "Settings": "設定"
+    },
+    "General": {
+      "Welcome": "ようこそ！"
+    },
+    "Inventory": {
+      "Currency": "クリスタルを{0}個所持"
+    },
+    "Player": {
+      "Info": "名前：{0}、年齢：{1}",
+      "Level": "プレイヤーレベル"
+    },
+    "UIGame": {
+      "Distance": "距離：{0}メートル"
     }
   }
 }
