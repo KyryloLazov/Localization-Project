@@ -1,0 +1,9 @@
+{
+  "UIMenu/Play": "プレイ",
+  "UIMenu/Settings": "設定",
+  "General/Welcome": "ようこそ！",
+  "Inventory/Currency": "クリスタルを{0}個所持",
+  "Player/Info": "名前：{0}、年齢：{1}",
+  "Player/Level": "プレイヤーレベル",
+  "UIGame/Distance": "距離：{0}メートル"
+}

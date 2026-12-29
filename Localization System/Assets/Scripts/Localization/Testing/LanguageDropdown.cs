@@ -62,6 +62,7 @@ public class LanguageDropdown : MonoBehaviour
             _dropdown.SetValueWithoutNotify(index);
         }
 
-        await LocalizationManager.SetLanguageAsync(LocalizationManager.Languages[index].Code);
+        bool switched = await LocalizationManager.SetLanguageAsync(LocalizationManager.Languages[index].Code);
+        if (!switched && this != null) RefreshSelection();
     }
 }

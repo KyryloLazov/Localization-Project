@@ -12,5 +12,15 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: f660558564cf1df4692a9e8f81ace055, type: 3}
   m_Name: en
   m_EditorClassIdentifier: Assembly-CSharp::LanguageFonts
-  _textFont: {fileID: 11400000, guid: 5bcc244eab91a8f47b11de987362cb30, type: 2}
-  _headerFont: {fileID: 0}
+  _textFont:
+    m_AssetGUID: 5bcc244eab91a8f47b11de987362cb30
+    m_SubObjectName: 
+    m_SubObjectType: 
+    m_SubObjectGUID: 
+    m_EditorAssetChanged: 0
+  _headerFont:
+    m_AssetGUID: 
+    m_SubObjectName: 
+    m_SubObjectType: 
+    m_SubObjectGUID: 
+    m_EditorAssetChanged: 0

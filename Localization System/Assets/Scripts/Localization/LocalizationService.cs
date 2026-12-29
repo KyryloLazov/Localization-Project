@@ -10,7 +10,7 @@ public sealed class LocalizationService
     private readonly IRemoteStrings _remote;
 
     private Dictionary<string, string> _strings = new();
-    private LanguageFonts _fonts;
+    private LoadedFonts _fonts;
     private int _lastRequest;
 
     public event Action LocalizationChanged;
@@ -26,18 +26,26 @@ public sealed class LocalizationService
 
     public bool Initialize(string preferredLanguage)
     {
-        if (!_settings.TryGetLanguage(preferredLanguage, out var language) &&
-            !_settings.TryGetLanguage(_settings.DefaultLanguage, out language))
+        if (!_settings.TryGetLanguage(_settings.DefaultLanguage, out var fallback))
         {
             Debug.LogError($"[Localization] Default language '{_settings.DefaultLanguage}' is not in the settings.");
             return false;
         }
 
-        _lastRequest++;
-        return Apply(
-            language.Code,
-            Resources.Load<TextAsset>(GetStringsPath(language.Code)),
-            Resources.Load<LanguageFonts>(GetFontsPath(language.Code)));
+        if (!_settings.TryGetLanguage(preferredLanguage, out var preferred)) preferred = fallback;
+
+        var fonts = LoadFontsAsset(preferred.Code);
+        if (LoadedFonts.AreOnDevice(fonts)) return ApplyImmediate(preferred.Code, fonts);
+
+        if (preferred == fallback)
+        {
+            Debug.LogError($"[Localization] Fonts of the default language '{fallback.Code}' must be in a local group.");
+            return ApplyImmediate(fallback.Code, null);
+        }
+
+        if (!ApplyImmediate(fallback.Code, LoadFontsAsset(fallback.Code))) return false;
+        SwitchInBackground(preferred.Code);
+        return true;
     }
 
     public async Awaitable<bool> SetLanguageAsync(string code)
@@ -52,12 +60,21 @@ public sealed class LocalizationService
         if (language.Code == CurrentLanguage) return true;
 
         var strings = Resources.LoadAsync<TextAsset>(GetStringsPath(language.Code));
-        var fonts = Resources.LoadAsync<LanguageFonts>(GetFontsPath(language.Code));
+        var fontsAsset = Resources.LoadAsync<LanguageFonts>(GetFontsPath(language.Code));
         await strings;
-        await fonts;
+        await fontsAsset;
 
-        return request == _lastRequest &&
-               Apply(language.Code, strings.asset as TextAsset, fonts.asset as LanguageFonts);
+        var fonts = await LoadedFonts.LoadAsync(fontsAsset.asset as LanguageFonts);
+        if (fonts == null)
+        {
+            Debug.LogWarning($"[Localization] Fonts of '{language.Code}' could not be loaded. Keeping '{CurrentLanguage}'.");
+            return false;
+        }
+
+        if (request == _lastRequest && Apply(language.Code, strings.asset as TextAsset, fonts)) return true;
+
+        fonts.Release();
+        return false;
     }
 
     public string Get(string key, params object[] args)
@@ -78,10 +95,31 @@ public sealed class LocalizationService
 
     public TMP_FontAsset GetFont(FontType type)
     {
-        return _fonts != null ? _fonts.GetFont(type) : null;
+        return _fonts?.Get(type);
     }
 
-    private bool Apply(string code, TextAsset json, LanguageFonts fonts)
+    private bool ApplyImmediate(string code, LanguageFonts fontsAsset)
+    {
+        var fonts = LoadedFonts.LoadImmediate(fontsAsset);
+        if (Apply(code, Resources.Load<TextAsset>(GetStringsPath(code)), fonts)) return true;
+
+        fonts.Release();
+        return false;
+    }
+
+    private async void SwitchInBackground(string code)
+    {
+        try
+        {
+            await SetLanguageAsync(code);
+        }
+        catch (Exception e)
+        {
+            Debug.LogException(e);
+        }
+    }
+
+    private bool Apply(string code, TextAsset json, LoadedFonts fonts)
     {
         if (json == null)
         {
@@ -103,9 +141,11 @@ public sealed class LocalizationService
 
         if (_remote != null && _remote.TryReadCached(code, out var cached)) Overlay(cached);
 
+        var previousFonts = _fonts;
         _fonts = fonts;
         CurrentLanguage = code;
         LocalizationChanged?.Invoke();
+        previousFonts?.Release();
 
         if (_remote != null) UpdateFromRemote(code);
         return true;
@@ -137,6 +177,7 @@ public sealed class LocalizationService
         return changed;
     }
 
+    private static LanguageFonts LoadFontsAsset(string code) => Resources.Load<LanguageFonts>(GetFontsPath(code));
     private static string GetStringsPath(string code) => $"{LocalizationSettings.StringsResourceFolder}/{code}";
     private static string GetFontsPath(string code) => $"{LocalizationSettings.FontsResourceFolder}/{code}";
 }
