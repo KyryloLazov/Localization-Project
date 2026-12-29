@@ -1,0 +1,9 @@
+{
+  "UIMenu/Play": "Play222",
+  "UIMenu/Settings": "Settings",
+  "General/Welcome": "Welcome!",
+  "Inventory/Currency": "You have {0} crystals",
+  "Player/Info": "Name {0} age {1}",
+  "Player/Level": "Player level",
+  "UIGame/Distance": "Distance: {0} meters"
+}

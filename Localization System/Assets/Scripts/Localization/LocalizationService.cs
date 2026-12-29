@@ -1,156 +1,142 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
-using System.Linq;
-using Cysharp.Threading.Tasks;
-using Newtonsoft.Json.Linq;
+using Newtonsoft.Json;
+using TMPro;
 using UnityEngine;
-using UnityEngine.AddressableAssets;
-using UnityEngine.ResourceManagement.AsyncOperations;
-using Zenject;
 
-public class LocalizationService : IInitializable
+public sealed class LocalizationService
 {
-    private const string ADDR_KEY = "LocalizationDatabase";
-    private const string RES_PATH = "Localization/LocalizationDatabase";
+    private readonly LocalizationSettings _settings;
+    private readonly IRemoteStrings _remote;
 
-    private readonly IRemoteTextProvider _remote;
-    private readonly LocalizationFontService _fontService;
-    private readonly string _locUrl;
-    private readonly string _fontsUrl;
-    private readonly bool _useRemote;
+    private Dictionary<string, string> _strings = new();
+    private LanguageFonts _fonts;
+    private int _lastRequest;
 
-    public LocalizationService(
-        IRemoteTextProvider remote,
-        LocalizationFontService fontService,
-        [Inject(Id = "LocalizationUrl")] string locUrl,
-        [Inject(Id = "FontsUrl")] string fontsUrl,
-        [Inject(Id = "UseRemote")] bool useRemote)
+    public event Action LocalizationChanged;
+
+    public string CurrentLanguage { get; private set; }
+    public IReadOnlyList<LanguageInfo> Languages => _settings.Languages;
+
+    public LocalizationService(LocalizationSettings settings, IRemoteStrings remote = null)
     {
+        _settings = settings != null ? settings : throw new ArgumentNullException(nameof(settings));
         _remote = remote;
-        _fontService = fontService;
-        _locUrl = locUrl;
-        _fontsUrl = fontsUrl;
-        _useRemote = useRemote;
     }
 
-    public async void Initialize()
+    public bool Initialize(string preferredLanguage)
     {
-        bool localLoaded = await TryLoadLocalAsync();
-        Debug.Log($"[Localization] Local load result: {localLoaded}");
-
-        if (_useRemote)
+        if (!_settings.TryGetLanguage(preferredLanguage, out var language) &&
+            !_settings.TryGetLanguage(_settings.DefaultLanguage, out language))
         {
-            Debug.Log("[Localization] Starting remote load...");
-            await UniTask.WhenAll(LoadRemoteTranslations(), LoadRemoteFonts());
+            Debug.LogError($"[Localization] Default language '{_settings.DefaultLanguage}' is not in the settings.");
+            return false;
         }
-        
-        LocalizationManager.IsInitialized = true;
+
+        _lastRequest++;
+        return Apply(
+            language.Code,
+            Resources.Load<TextAsset>(GetStringsPath(language.Code)),
+            Resources.Load<LanguageFonts>(GetFontsPath(language.Code)));
     }
 
-    private async UniTask<bool> TryLoadLocalAsync()
+    public async Awaitable<bool> SetLanguageAsync(string code)
     {
-        try
+        if (!_settings.TryGetLanguage(code, out var language))
         {
-            await Addressables.InitializeAsync();
-            bool keyFound = false;
-            foreach (var loc in Addressables.ResourceLocators)
-            {
-                if (loc.Locate(ADDR_KEY, typeof(LocalizationDatabase), out _)) { keyFound = true; break; }
-            }
-
-            if (keyFound)
-            {
-                var handle = Addressables.LoadAssetAsync<LocalizationDatabase>(ADDR_KEY);
-                await handle.Task;
-                if (handle.Status == AsyncOperationStatus.Succeeded && handle.Result != null)
-                {
-                    LocalizationManager.SetDatabase(handle.Result.ToDictionary());
-                    return true;
-                }
-            }
-        }
-        catch (Exception e) { Debug.LogWarning($"[Localization] Local Addressables skip: {e.Message}"); }
-
-        var dbSO = Resources.Load<LocalizationDatabase>(RES_PATH);
-        if (dbSO != null)
-        {
-            LocalizationManager.SetDatabase(dbSO.ToDictionary());
-            return true;
+            Debug.LogWarning($"[Localization] Language '{code}' is not supported.");
+            return false;
         }
 
-        return false;
+        int request = ++_lastRequest;
+        if (language.Code == CurrentLanguage) return true;
+
+        var strings = Resources.LoadAsync<TextAsset>(GetStringsPath(language.Code));
+        var fonts = Resources.LoadAsync<LanguageFonts>(GetFontsPath(language.Code));
+        await strings;
+        await fonts;
+
+        return request == _lastRequest &&
+               Apply(language.Code, strings.asset as TextAsset, fonts.asset as LanguageFonts);
     }
 
-    private async UniTask LoadRemoteTranslations()
+    public string Get(string key, params object[] args)
     {
-        if (string.IsNullOrEmpty(_locUrl)) return;
-        string url = UrlUtil.WithCacheBuster(_locUrl);
-        string json = await _remote.Fetch(url);
-
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            Debug.LogError($"[Localization] Remote JSON is empty! URL: {_locUrl}");
-            return;
-        }
+        if (string.IsNullOrWhiteSpace(key)) return "";
+        if (!_strings.TryGetValue(key, out var template)) return $"[{key}]";
+        if (args == null || args.Length == 0) return template;
 
         try
         {
-            var db = ParseLocalizationJson(json);
-            Debug.Log($"[Localization] Remote loaded. Languages: {db.Count}");
-            if (db.Count > 0)
-            {
-                var firstLang = db.First().Value;
-                Debug.Log($"[Localization] KEYS SAMPLE: {string.Join(", ", firstLang.Keys.Take(5))}");
-            }
-            LocalizationManager.SetDatabase(db);
+            return string.Format(template, args);
+        }
+        catch (FormatException)
+        {
+            return $"[FORMAT_ERR:{key}]";
+        }
+    }
+
+    public TMP_FontAsset GetFont(FontType type)
+    {
+        return _fonts != null ? _fonts.GetFont(type) : null;
+    }
+
+    private bool Apply(string code, TextAsset json, LanguageFonts fonts)
+    {
+        if (json == null)
+        {
+            Debug.LogError($"[Localization] Strings not found: Resources/{GetStringsPath(code)}");
+            return false;
+        }
+
+        try
+        {
+            _strings = StringsParser.Parse(json.text);
+        }
+        catch (JsonException e)
+        {
+            Debug.LogError($"[Localization] Strings of '{code}' are malformed: {e.Message}");
+            return false;
+        }
+
+        if (Application.isPlaying) Resources.UnloadAsset(json);
+
+        if (_remote != null && _remote.TryReadCached(code, out var cached)) Overlay(cached);
+
+        _fonts = fonts;
+        CurrentLanguage = code;
+        LocalizationChanged?.Invoke();
+
+        if (_remote != null) UpdateFromRemote(code);
+        return true;
+    }
+
+    private async void UpdateFromRemote(string code)
+    {
+        try
+        {
+            var update = await _remote.FetchUpdateAsync(code);
+            if (update == null || code != CurrentLanguage) return;
+            if (Overlay(update)) LocalizationChanged?.Invoke();
         }
         catch (Exception e)
         {
-            Debug.LogError($"[Localization] JSON Parse Error: {e}");
+            Debug.LogException(e);
         }
     }
 
-    private async UniTask LoadRemoteFonts()
+    private bool Overlay(Dictionary<string, string> update)
     {
-        if (string.IsNullOrEmpty(_fontsUrl)) return;
-        string url = UrlUtil.WithCacheBuster(_fontsUrl);
-        string json = await _remote.Fetch(url);
-
-        if (!string.IsNullOrWhiteSpace(json))
+        bool changed = false;
+        foreach (var (key, value) in update)
         {
-            try
-            {
-                var dict = JObject.Parse(json).ToObject<Dictionary<string, object>>();
-                _fontService.UpdateConfig(dict);
-            }
-            catch (Exception e) { Debug.LogError($"[Localization] Fonts Config Error: {e}"); }
+            if (_strings.TryGetValue(key, out string current) && current == value) continue;
+            _strings[key] = value;
+            changed = true;
         }
+        return changed;
     }
 
-    private Dictionary<string, Dictionary<string, string>> ParseLocalizationJson(string json)
-    {
-        var db = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
-        var root = JObject.Parse(json);
-
-        foreach (var lang in root.Properties())
-        {
-            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            Flatten(lang.Value, "", dict);
-            db[lang.Name.ToLowerInvariant()] = dict;
-        }
-        return db;
-    }
-
-    private void Flatten(JToken token, string prefix, Dictionary<string, string> output)
-    {
-        if (token is JObject obj)
-        {
-            foreach (var child in obj.Properties())
-                Flatten(child.Value, string.IsNullOrEmpty(prefix) ? child.Name : $"{prefix}/{child.Name}", output);
-        }
-        else if (token is JValue val)
-        {
-            output[prefix] = val.ToString();
-        }
-    }
+    private static string GetStringsPath(string code) => $"{LocalizationSettings.StringsResourceFolder}/{code}";
+    private static string GetFontsPath(string code) => $"{LocalizationSettings.FontsResourceFolder}/{code}";
 }

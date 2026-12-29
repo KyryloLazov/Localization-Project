@@ -1,0 +1,9 @@
+{
+  "UIMenu/Play": "Играть",
+  "UIMenu/Settings": "Настройки",
+  "General/Welcome": "Добро пожаловать!",
+  "Inventory/Currency": "У вас {0} кристалов",
+  "Player/Info": "Имя {0} возраст {1}",
+  "Player/Level": "Уровень игрока",
+  "UIGame/Distance": "Дистанция: {0} метров"
+}

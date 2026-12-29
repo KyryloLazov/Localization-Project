@@ -1,0 +1,24 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4d0a0c3e99e49e7418db17955305ce47, type: 3}
+  m_Name: LocalizationSettings
+  m_EditorClassIdentifier: Assembly-CSharp::LocalizationSettings
+  _defaultLanguage: en
+  _languages:
+  - Code: uk
+    DisplayName: "\u0423\u043A\u0440\u0430\u0457\u043D\u0441\u044C\u043A\u0430"
+  - Code: en
+    DisplayName: English
+  - Code: ru
+    DisplayName: "\u0420\u0443\u0441\u0441\u043A\u0438\u0439"
+  _useRemote: 1
+  _remoteUrl: https://localization-system-4a5c3.web.app/localization

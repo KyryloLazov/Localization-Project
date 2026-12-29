@@ -1,150 +1,105 @@
 # Unity Remote Localization System
 
-A Zenject-based localization system for Unity that supports **remote updates** via JSON (Firebase/REST), **Addressables** for asset management, and **dynamic font switching** based on the selected language.
+A lightweight localization system for Unity 6 that updates texts **without a new game build**. Translators edit a Google Sheet, and players get the new texts the next time they launch the game.
 
 ## Features
-- **Remote & Local Hybrid:** Loads localization from remote sources and falls back to local.
-- **Dynamic Font Switching:** Automatically changes TMP Fonts for specific languages.
-- **Addressables Integration:** Handles dynamic assets for text & fonts.
-- **Zenject Architecture:** Clean and testable dependency injection.
-- **UniTask Async Flow:** Lightweight async operations.
-- **Editor Mode Preview:** Supports localization preview in Editor without entering Play Mode.
+- **Live text updates.** The game starts instantly with local strings and applies newer ones in the background.
+- **Downloads only what changed.** A small manifest holds a content hash per language. Unchanged languages are not downloaded again.
+- **Works offline.** Downloaded strings are cached on the device, and every build ships with bundled strings as a fallback.
+- **One language in memory.** Strings and fonts of the other languages are not loaded.
+- **Validated before release.** CI blocks the deploy if a translation is missing, a placeholder is broken or a language code is wrong.
+- **Fonts per language**, with separate text and header fonts.
+- **Edit Mode preview** of any language.
+- **No DI framework or async library required.** `LocalizationService` is a plain class that fits any container.
 
----
+## How it works
 
-## 📦 Dependencies
-Make sure you have:
-- [Zenject (Extenject)](https://assetstore.unity.com/packages/tools/utilities/extenject-dependency-injection-ioc-157735)
-- `Cysharp UniTask`
-- `Addressables`
-- `TextMeshPro`
-- `Newtonsoft.Json`
-
----
-
-## Setup Guide
-
-### 1. Zenject Configuration
-1. Create prefab **ProjectContext** at  
-   `Assets/Resources/ProjectContext.prefab`
-2. Create installer:  
-   `Create -> Installers -> ProjectGlobalInstaller`
-3. Set these fields in the inspector:
-   - **Localization Url:**  
-     `https://your-project.web.app/localization/localization.config.json`
-   - **Fonts Url:**  
-     `https://your-project.web.app/fonts/fonts.config.json`
-4. Add your installer into  
-   **ProjectContext → Scriptable Object Installers**
-5. Add a **SceneContext** object on your scene
-
----
-
-### 2. Addressables
-1. Mark all TMP Font Assets as **Addressable**
-   - Address name should match your `fonts.config.json`
-   - In the TMP Font Asset:
-     - Set **Atlas Population Mode = Dynamic**
-2. Optionally: add a local fallback `LocalizationDatabase` asset  
-   and mark it Addressable with the key `LocalizationDatabase`.
-
----
-
-### 3. Remote Config Formats
-
-#### ✅ Localization JSON
-Example:  
-```json
-{
-  "en": {
-    "Menu": {
-      "Play": "Play Game",
-      "Settings": "Settings"
-    }
-  },
-  "ua": {
-    "Menu": {
-      "Play": "Грати",
-      "Settings": "Налаштування"
-    }
-  }
-}
 ```
-Usage:
-```csharp
-LocalizationManager.Get("Menu/Play");
+Google Sheet -> GitHub -> GitHub Actions (validate, split, hash) -> Firebase Hosting (CDN) -> game
 ```
 
-#### ✅ Fonts JSON
-Example:
+CI turns `public/localization/localization.config.json` into:
+
+```
+localization/manifest.json                    { "uk": "7f45e11141f18f05", "en": "..." }
+localization/strings/uk.7f45e11141f18f05.json { "UIMenu/Play": "..." }
+```
+
+The manifest is always revalidated. Strings files are immutable, because any change gives them a new name, so the CDN and clients can cache them forever.
+
+At launch the game:
+1. Loads the bundled strings of the active language and applies the cached update over them.
+2. Shows the first frame without waiting for the network.
+3. Requests the manifest and downloads the strings file only if its hash is new.
+4. Caches the file and refreshes the texts on screen.
+
+If any network step fails, the game keeps the strings it already has. The cache belongs to one build, so an old cache never overrides the strings of a newer build.
+
+## Dependencies
+- Unity 6
+- TextMeshPro (`com.unity.ugui`)
+- `com.unity.nuget.newtonsoft-json`
+
+## Setup
+
+1. Create the settings with `Create -> Localization -> Settings` and save them as `Assets/Resources/Localization/LocalizationSettings.asset`.
+2. Set **Remote Url** to the folder that contains `manifest.json`, for example `https://your-project.web.app/localization`. Turn off **Use Remote** to use bundled strings only.
+3. Set `RemoteUrl` in `Assets/Editor/LocalizationImporter.cs` to your source JSON and run `Tools -> Localization -> Update From Remote`. This creates the bundled strings and a fonts asset for each language.
+4. Assign fonts in `Assets/Resources/Localization/Fonts/<language>.asset`. Set the atlas population mode of the fonts to **Dynamic**.
+
+Run the import before each release so that the bundled strings are up to date.
+
+### Source format
+Languages use ISO 639-1 codes, so Ukrainian is `uk`.
+
 ```json
 {
-  "FontsConfig.EN_Text": "OpenSans_SDF",
-  "FontsConfig.EN_Header": "Oswald_SDF",
-  "FontsConfig.UA_Text": "OpenSans_Cyrillic_SDF",
-  "FontsConfig.UA_Header": "Oswald_SDF"
+  "en": { "Menu": { "Play": "Play" }, "Player": { "Info": "Name {0} age {1}" } },
+  "uk": { "Menu": { "Play": "Грати" }, "Player": { "Info": "Ім'я {0} вік {1}" } }
 }
 ```
 
----
+Nested groups become keys such as `Menu/Play`. Keys are case-insensitive.
 
-## 🧩 Usage
+Adding a new language requires a new build, because the language list and fonts are part of the build.
 
-### UI Text
-Add `LocalizedTextUI` component to your TMP Text object.  
-- Set **Key**, for example: `Menu/Play`  
-- Choose **Font Type** — `Text` or `Header`  
-Texts and fonts will update automatically on language change.
+## Usage
 
-### Language Dropdown
-Attach `LanguageDropdown` to a `TMP_Dropdown` component.  
-It fills options automatically from available languages and updates selection.
+Add `LocalizedTextUI` to a text object and set its key and font type. Add `LanguageDropdown` to a `TMP_Dropdown` to get a language selector.
 
-### Code API
 ```csharp
-// Get translation
 string title = LocalizationManager.Get("Menu/Play");
+string info = LocalizationManager.Get("Player/Info", "Ivan", 25);
 
-// With formatting
-string welcome = LocalizationManager.Get("Game/Welcome", "PlayerOne");
+await LocalizationManager.SetLanguageAsync("uk");
 
-// Change current language
-LocalizationManager.CurrentLanguage = "ua";
-
-// Listen to events
-LocalizationManager.OnLanguageChanged += () => Debug.Log("Language switched!");
-LocalizationManager.OnContentChanged += () => Debug.Log("Localization updated!");
+LocalizationManager.OnLocalizationChanged += Refresh;
 ```
 
----
+`OnLocalizationChanged` is raised when the language changes and when a remote update arrives. The first language is ready before any `Awake`, so read the initial values in `OnEnable`.
 
-## ❓ Troubleshooting
+### With a DI container
+```csharp
+var remote = new RemoteStrings(settings.RemoteUrl, cacheRoot, Application.buildGUID);
+var service = new LocalizationService(settings, remote);
+service.Initialize("uk");
+```
 
-**🧩 Text shows only keys ([Menu/Play])**  
-- Verify your remote JSON has correct keys.  
-- Check Console: `[Localization] Remote loaded` should appear.  
-- Keys are **case-insensitive**, but `/` separators matter.  
+## Checking translations locally
+```
+node --test tools/build-localization.test.mjs
+node tools/build-localization.mjs public/localization/localization.config.json public/localization
+```
 
-**🧩 TMP Warning: Unable to add the requested character**  
-- Font Asset atlas must be **Dynamic**.
-  - Select Font Asset → *Atlas Settings* → `Atlas Population Mode = Dynamic`.
-
-**🧩 Dropdown is empty**  
-- Ensure your remote JSON loaded successfully.  
-- Check Console for `[Localization] Remote loaded. Languages: X`.  
-- Verify CORS headers if serving from Firebase (for WebGL builds).
-
----
-
-## 📂 Code Structure
+## Code structure
 
 | File | Description |
-|------|--------------|
-| `LocalizationService.cs` | Handles remote & local loading. |
-| `LocalizationManager.cs` | Static interface to the current language & text. |
-| `LocalizationFontService.cs` | Dynamically loads Addressable TMP fonts. |
-| `LocalizedTextUI.cs` | UI behaviour to auto-update localized texts. |
-| `LanguageDropdown.cs` | Language selector UI. |
-| `ProjectGlobalInstaller.cs` | Zenject DI bindings. |
-
----
+|------|-------------|
+| `LocalizationService.cs` | Holds the active language and applies updates |
+| `LocalizationManager.cs` | Static access point for components |
+| `LocalizationSettings.cs` | Languages, default language and remote URL |
+| `Remote/RemoteStrings.cs` | Manifest, downloads and the on-device cache |
+| `Fonts/LanguageFonts.cs` | Fonts of one language |
+| `Text/LocalizedTextUI.cs` | Keeps a text component up to date |
+| `Editor/LocalizationImporter.cs` | Imports the bundled strings |
+| `tools/build-localization.mjs` | Validates and splits the strings in CI |

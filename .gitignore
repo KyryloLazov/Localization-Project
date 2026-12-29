@@ -7,6 +7,9 @@
 [Bb]uild/
 [Bb]uilds/
 [Ll]ogs/
+.utmp/
+/public/localization/manifest.json
+/public/localization/strings/
 [Mm]emoryCaptures/
 UserSettings/
 
@@ -55,10 +58,6 @@ Library/Artifacts/*
 Library/ScriptAssemblies/*
 Library/ShaderCache/*
 Library/ShaderCache/*
-
-# Addressables
-# Індексувати папку ServerData, тому не ігноруємо її
-#/*.addressables_build/*
 
 # ================= #
 # Optional / Builds #

@@ -1,8 +1,9 @@
-#if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
-using Cysharp.Threading.Tasks;
+using System.Linq;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -10,104 +11,78 @@ using UnityEngine.Networking;
 
 public static class LocalizationImporter
 {
-    private const string EDITOR_DB_PATH  = "Assets/Data/Localization/LocalizationDatabase.asset";
-    private const string RUNTIME_DB_PATH = "Assets/Resources/Localization/LocalizationDatabase.asset";
-    private const string REMOTE_URL      = "https://localization-system-4a5c3.web.app/localization/localization.config.json";
+    private const string RemoteUrl = "https://localization-system-4a5c3.web.app/localization/localization.config.json";
 
-    [MenuItem("Tools/Localization/Update From Remote (Data+Resources)")]
-    public static async void UpdateLocalDatabase()
+    private const string StringsFolder = "Assets/Resources/" + LocalizationSettings.StringsResourceFolder;
+    private const string FontsFolder = "Assets/Resources/" + LocalizationSettings.FontsResourceFolder;
+    private const string SettingsPath = "Assets/Resources/" + LocalizationSettings.ResourcePath + ".asset";
+
+    [MenuItem("Tools/Localization/Update From Remote")]
+    public static async void UpdateFromRemote()
     {
-        Debug.Log("[LocalizationImporter] Fetching remote localization…");
+        using var request = UnityWebRequest.Get(RemoteUrl);
+        request.SetRequestHeader("Cache-Control", "no-cache");
+        await request.SendWebRequest();
 
-        using var req = UnityWebRequest.Get(UrlUtil.WithCacheBuster(REMOTE_URL));
-        await req.SendWebRequest();
-
-        if (req.result != UnityWebRequest.Result.Success)
+        if (request.result != UnityWebRequest.Result.Success)
         {
-            Debug.LogError($"[LocalizationImporter] Download error: {req.error}");
+            Debug.LogError($"[LocalizationImporter] Download error: {request.error}");
             return;
         }
 
-        var json = req.downloadHandler.text;
-        Dictionary<string, Dictionary<string, string>> db;
         try
         {
-            db = ParseJson(json);
+            Import(request.downloadHandler.text);
         }
         catch (Exception e)
         {
-            Debug.LogError($"[LocalizationImporter] JSON parse error: {e}");
-            return;
+            Debug.LogError($"[LocalizationImporter] Import failed: {e}");
         }
-        
-        var editorSo = LoadOrCreate(EDITOR_DB_PATH);
-        editorSo.UpdateFrom(db);
-        EditorUtility.SetDirty(editorSo);
-        
-        var runtimeSo = LoadOrCreate(RUNTIME_DB_PATH);
-        runtimeSo.UpdateFrom(db);
-        EditorUtility.SetDirty(runtimeSo);
-
-        AssetDatabase.SaveAssets();
-        AssetDatabase.Refresh();
-
-        Debug.Log($"[LocalizationImporter] ✅ Updated {db.Count} languages →\n" +
-                  $"    {EDITOR_DB_PATH}\n" +
-                  $"    {RUNTIME_DB_PATH}");
     }
-    
-    [MenuItem("Tools/Localization/Copy Data → Resources (no download)")]
-    public static void CopyEditorToResources()
+
+    public static void Import(string json)
     {
-        var editorSo = AssetDatabase.LoadAssetAtPath<LocalizationDatabase>(EDITOR_DB_PATH);
-        if (editorSo == null)
+        var database = Parse(json);
+
+        var settings = LoadOrCreate<LocalizationSettings>(SettingsPath);
+        var languages = new List<LanguageInfo>();
+
+        foreach (var (code, strings) in database)
         {
-            Debug.LogError($"[LocalizationImporter] Not found: {EDITOR_DB_PATH}");
-            return;
+            WriteStrings(code, strings);
+            LoadOrCreate<LanguageFonts>($"{FontsFolder}/{code}.asset");
+
+            languages.Add(settings.TryGetLanguage(code, out var existing)
+                ? existing
+                : new LanguageInfo { Code = code, DisplayName = GetNativeName(code) });
         }
 
-        var runtimeSo = LoadOrCreate(RUNTIME_DB_PATH);
-        runtimeSo.UpdateFrom(editorSo.ToDictionary());
-        EditorUtility.SetDirty(runtimeSo);
+        foreach (var removed in settings.Languages.Where(l => !database.ContainsKey(l.Code)))
+            Debug.LogWarning($"[LocalizationImporter] '{removed.Code}' is gone from the source and was removed from the settings. Its files were kept.");
 
+        settings.SetLanguages(languages);
         AssetDatabase.SaveAssets();
-        AssetDatabase.Refresh();
 
-        Debug.Log($"[LocalizationImporter] ✅ Copied Data → Resources:\n    {RUNTIME_DB_PATH}");
+        Debug.Log($"[LocalizationImporter] Updated languages: {string.Join(", ", database.Keys)}");
     }
 
-    private static LocalizationDatabase LoadOrCreate(string assetPath)
+    private static Dictionary<string, Dictionary<string, string>> Parse(string json)
     {
-        var so = AssetDatabase.LoadAssetAtPath<LocalizationDatabase>(assetPath);
-        if (so != null) return so;
+        var result = new Dictionary<string, Dictionary<string, string>>();
+        var knownCodes = new HashSet<string>(CultureInfo.GetCultures(CultureTypes.AllCultures).Select(c => c.Name));
 
-        EnsureDir(assetPath);
-        so = ScriptableObject.CreateInstance<LocalizationDatabase>();
-        AssetDatabase.CreateAsset(so, assetPath);
-        return so;
-    }
-
-    private static void EnsureDir(string assetPath)
-    {
-        var dir = Path.GetDirectoryName(assetPath);
-        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-            Directory.CreateDirectory(dir);
-    }
-
-    private static Dictionary<string, Dictionary<string, string>> ParseJson(string json)
-    {
-        var root = JObject.Parse(json);
-        var db = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var langProp in root.Properties())
+        foreach (var property in JObject.Parse(json).Properties())
         {
-            if (langProp.Value is not JObject langObj) continue;
+            if (!knownCodes.Contains(property.Name) || property.Name.Length == 0)
+                throw new FormatException($"'{property.Name}' is not an ISO 639-1 language code (Ukrainian is 'uk', English is 'en').");
 
-            var flat = new Dictionary<string, string>();
-            Flatten(langObj, "", flat);
-            db[langProp.Name.ToLowerInvariant()] = flat;
+            var strings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Flatten(property.Value, "", strings);
+            result.Add(property.Name, strings);
         }
-        return db;
+
+        if (result.Count == 0) throw new FormatException("The source contains no languages.");
+        return result;
     }
 
     private static void Flatten(JToken token, string prefix, Dictionary<string, string> output)
@@ -115,20 +90,44 @@ public static class LocalizationImporter
         switch (token)
         {
             case JObject obj:
-                foreach (var p in obj.Properties())
-                {
-                    var full = string.IsNullOrEmpty(prefix) ? p.Name : $"{prefix}/{p.Name}";
-                    Flatten(p.Value, full, output);
-                }
+                foreach (var property in obj.Properties())
+                    Flatten(property.Value, prefix.Length == 0 ? property.Name : $"{prefix}/{property.Name}", output);
                 break;
-            case JArray arr:
-                for (int i = 0; i < arr.Count; i++)
-                    Flatten(arr[i], $"{prefix}[{i}]", output);
+            case JArray array:
+                for (int i = 0; i < array.Count; i++)
+                    Flatten(array[i], $"{prefix}[{i}]", output);
                 break;
-            case JValue val:
-                output[prefix] = val.ToString();
+            case JValue value:
+                output[prefix] = value.ToString(CultureInfo.InvariantCulture);
                 break;
         }
     }
+
+    private static void WriteStrings(string code, Dictionary<string, string> strings)
+    {
+        Directory.CreateDirectory(StringsFolder);
+        string path = $"{StringsFolder}/{code}.json";
+        string json = JsonConvert.SerializeObject(strings, Formatting.Indented).Replace("\r\n", "\n");
+        File.WriteAllText(path, json + "\n");
+
+        AssetDatabase.ImportAsset(path);
+    }
+
+    private static T LoadOrCreate<T>(string path) where T : ScriptableObject
+    {
+        var asset = AssetDatabase.LoadAssetAtPath<T>(path);
+        if (asset != null) return asset;
+
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        AssetDatabase.Refresh();
+        asset = ScriptableObject.CreateInstance<T>();
+        AssetDatabase.CreateAsset(asset, path);
+        return asset;
+    }
+
+    private static string GetNativeName(string code)
+    {
+        var culture = CultureInfo.GetCultureInfo(code);
+        return culture.TextInfo.ToTitleCase(culture.NativeName);
+    }
 }
-#endif
