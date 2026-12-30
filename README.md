@@ -28,6 +28,8 @@ localization/strings/uk.7f45e11141f18f05.json { "UIMenu/Play": "..." }
 
 The manifest is always revalidated. Strings files are immutable, because any change gives them a new name, so the CDN and clients can cache them forever.
 
+Firebase is used as a static CDN. Any static host works: change the URLs and the deploy step.
+
 At launch the game:
 1. Loads the bundled strings of the active language and applies the cached update over them.
 2. Shows the first frame without waiting for the network.
